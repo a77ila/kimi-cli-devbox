@@ -47,8 +47,8 @@ This repository is a **control center**, not a project template:
    ./run-kimi.sh
    ```
 
-   Pick a project from the menu.  Its root becomes `/workspace` inside the
-   container.
+   Pick a project from the menu.  Its root becomes `/workspace/<project-name>`
+   inside the container, so Kimi displays the project name.
 
 ## Examples
 
@@ -87,11 +87,19 @@ export PROJECT_AGENTS_DIR="$HOME/kimi-agents/api-service"
 
 For the selected project:
 
-- `$PROJECT_ROOT_DIR` is mounted at `/workspace`.
-- `$PROJECT_AGENTS_DIR` is mounted at `/workspace/.kimi-code`, so Kimi reads it
-  as the project-local configuration without adding files to the real project.
+- `$PROJECT_ROOT_DIR` is mounted at `/workspace/<project-name>` and set as the
+  working directory, so Kimi displays `<project-name>` instead of the generic
+  `workspace` directory basename.
+- `$PROJECT_AGENTS_DIR` is mounted at `/workspace/<project-name>/.kimi-code`,
+  so Kimi reads it as the project-local configuration without adding files to
+  the real project.
 - The Kimi data directory is isolated under
   `.docker_data/kimi-home/<project-name>` via `KIMI_CODE_HOME`.
+- Existing sessions recorded under the legacy `/workspace` mount are migrated
+  automatically on the first container start and merged into the new
+  `/workspace/<project-name>` bucket (timestamped backups of the session index
+  and project catalogs are kept in `.kimi-code/`).  Changes to the `.docker/`
+  build context trigger an automatic image rebuild on the next start.
 - The terminal window/tab title is set to `kimi: <project-name>` so concurrent
   sessions are easy to tell apart.
 
@@ -138,7 +146,8 @@ Node.js runtime are installed on top of the base image at build time.
 - Supported base images are Alpine and Debian/Ubuntu derivatives (anything
   with `apk` or `apt-get`).
 - The derived image is tagged `kimi-cli-devbox-<name>:latest` and is rebuilt
-  automatically when the base image or `KIMI_VERSION` changes; run
+  automatically when the base image, `KIMI_VERSION`, or `.docker/` build
+  context changes; run
   `./run-kimi.sh build` to force a rebuild.
 - The same base image can be set via the `PROJECT_IMAGE` environment variable
   instead of `projects.yaml`.
@@ -156,11 +165,12 @@ kimi-agents/my-app/
     └── reviewer.md        # custom sub-agent
 ```
 
-When the container starts, `/workspace/.kimi-code` points to this directory, so
-Kimi discovers the project-level files automatically (the custom agent lands at
-`/workspace/.kimi-code/agents/reviewer.md`).  The launcher does not copy or
-link anything into the project root — if a project needs a root-level
-`AGENTS.md`, it should live in the project repository itself.
+When the container starts, `/workspace/<project-name>/.kimi-code` points to
+this directory, so Kimi discovers the project-level files automatically (the
+custom agent lands at `/workspace/<project-name>/.kimi-code/agents/reviewer.md`).
+The launcher does not copy or link anything into the project root — if a
+project needs a root-level `AGENTS.md`, it should live in the project
+repository itself.
 
 ## Useful commands
 
@@ -184,15 +194,15 @@ running the script, as shown in Example 2 above.
   volumes.  Project mounts are driven by environment variables set by
   `run-kimi.sh`.
 - `.docker/entrypoint.sh` — runs as root to match the in-container `kimi`
-  user's UID/GID to the host user, isolates `KIMI_CODE_HOME` per project, then
-  drops privileges before starting Kimi.
+  user's UID/GID to the host user, isolates `KIMI_CODE_HOME` per project, runs
+  `.docker/migrate-workspace.sh`, then drops privileges before starting Kimi.
 - `.gitignore` — add language-specific build outputs.
-- `.github/workflows/` — CI for this launcher (shellcheck, parser test, Docker
-  image build).
+- `.github/workflows/` — CI for this launcher (shellcheck, parser and migration
+  tests, Docker image build).
 
 The container runs as a non-root `kimi` user whose UID/GID are automatically
-matched to the host user, so files created in `/workspace` keep the correct
-ownership.
+matched to the host user, so files created in the mounted project keep the
+correct ownership.
 
 ## Project files
 
@@ -200,7 +210,9 @@ ownership.
 |------|---------|
 | `projects.yaml.example` | Example project list. Copy to `projects.yaml` and edit. |
 | `AGENTS.md` | Project definition and agent guide for this launcher itself. |
-| `CHANGELOG.md` | Release notes. |
+| `CHANGELOG.md` | Human-readable release notes and upgrade warnings. |
+| `.ai/CHANGELOG.md` | Technical notes and cleanup tasks for AI coding agents. |
+| `.ai/skills/` | Skills grouped by subject (registered via `extra_skill_dirs`). |
 | `run-kimi.sh` | Entry point that selects and mounts a project. |
 | `scripts/select-project.sh` | Pure-shell parser and menu for `projects.yaml`. |
 | `.docker/` | Docker image, compose configuration, and runtime entrypoint. |

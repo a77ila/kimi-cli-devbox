@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Adjust the in-container kimi user to match the host user's UID/GID so files
-# created in /workspace are owned by the host user, not root.
+# created in the mounted project are owned by the host user, not root.
 set -euo pipefail
 
 USER_UID=${USER_UID:-1000}
@@ -24,9 +24,16 @@ KIMI_CODE_HOME="${KIMI_CODE_HOME:-/home/kimi/.kimi-code}"
 mkdir -p "$KIMI_CODE_HOME"
 export KIMI_CODE_HOME
 
-# Ensure the mounted home directory is writable by the user.  /workspace is
-# deliberately NOT chowned: it is the user's real project and its ownership
-# must be left alone.
+# Move sessions recorded under the legacy /workspace mount to
+# /workspace/<PROJECT_NAME> before Kimi starts.  Runs as root; the chown
+# below restores ownership to the kimi user.
+if [ -n "${PROJECT_NAME:-}" ] && [ -x /usr/local/bin/migrate-workspace.sh ]; then
+  /usr/local/bin/migrate-workspace.sh
+fi
+
+# Ensure the mounted home directory is writable by the user.  The mounted
+# project directory is deliberately NOT chowned: it is the user's real
+# project and its ownership must be left alone.
 chown -R "$USER_UID:$USER_GID" /home/"$USERNAME" 2>/dev/null || true
 
 # Drop privileges.  su-exec is available on Alpine, gosu on the Debian-based

@@ -22,12 +22,13 @@ jobs:
           test -f .docker/Dockerfile
           test -f .docker/compose.yaml
           test -f .docker/entrypoint.sh
+          test -x .docker/migrate-workspace.sh
 
       - name: Install shellcheck
         run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
 
       - name: Lint shell scripts
-        run: shellcheck run-kimi.sh scripts/select-project.sh .docker/entrypoint.sh
+        run: shellcheck run-kimi.sh scripts/select-project.sh .docker/entrypoint.sh .docker/migrate-workspace.sh
 
       - name: Test project selector
         run: |
@@ -42,6 +43,29 @@ jobs:
           mkdir -p /tmp/foo /tmp/bar /tmp/foo-agents
           printf '2\n' | ./scripts/select-project.sh /tmp/test-projects.yaml | grep -q 'name:   bar'
 
+      - name: Test legacy workspace session migration
+        run: |
+          export KIMI_CODE_HOME=/tmp/kimi-home/.kimi-code
+          export PROJECT_NAME=bar
+          export PROJECT_WORKDIR=/workspace/bar
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const dir = `${process.env.KIMI_CODE_HOME}/sessions/wd_workspace_c52ddf65534b/session_test`;
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(`${dir}/state.json`, JSON.stringify({
+            id: "session_test",
+            cwd: "/workspace",
+            agents: { main: { homedir: "/home/kimi/.kimi-code/sessions/wd_workspace_c52ddf65534b/session_test/agents/main" } },
+          }));
+          fs.writeFileSync(`${process.env.KIMI_CODE_HOME}/session_index.jsonl`,
+            JSON.stringify({ sessionId: "session_test", sessionDir: `/home/kimi/.kimi-code/sessions/wd_workspace_c52ddf65534b/session_test`, workDir: "/workspace" }) + "\n");
+          EOF
+          ./.docker/migrate-workspace.sh | grep -q 'Migrated 1 Kimi session(s)'
+          NEW_KEY=$(node -e 'console.log(require("crypto").createHash("sha256").update("/workspace/bar").digest("hex").slice(0,12))')
+          grep -q "\"cwd\":\"/workspace/bar\"" "$KIMI_CODE_HOME/sessions/wd_bar_${NEW_KEY}/session_test/state.json"
+          grep -q '"workDir":"/workspace/bar"' "$KIMI_CODE_HOME/session_index.jsonl"
+          test ! -e "$KIMI_CODE_HOME/sessions/wd_workspace_c52ddf65534b"
+
   docker-build:
     name: Build Docker image
     runs-on: ubuntu-latest
@@ -52,4 +76,4 @@ jobs:
         run: docker build -t kimi-cli-devbox-check .docker
 
       - name: Verify image starts
-        run: docker run --rm kimi-cli-devbox-check bash -c 'kimi --version'
+        run: docker run --rm kimi-cli-devbox-check bash -c 'kimi --version && test -x /usr/local/bin/migrate-workspace.sh'

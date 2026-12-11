@@ -18,8 +18,8 @@ DEFAULT_BASE_IMAGE="alpine:3.22"
 # custom base image get their own tag (kimi-cli-devbox-<name>:latest).
 DEFAULT_IMAGE_NAME="kimi-cli-devbox:latest"
 
-# Match the in-container user to the host user so files created in /workspace
-# are owned by the host user instead of root.
+# Match the in-container user to the host user so files created in the
+# mounted project directory are owned by the host user instead of root.
 export USER_UID=${USER_UID:-$(id -u)}
 export USER_GID=${USER_GID:-$(id -g)}
 export KIMI_VERSION=${KIMI_VERSION:-latest}
@@ -76,8 +76,9 @@ Container image:
   Projects without a custom base image share the image
   kimi-cli-devbox:latest.  Projects with a custom base image get their own
   image tagged kimi-cli-devbox-<name>:latest, rebuilt automatically when the
-  base image or KIMI_VERSION changes.  The supported base images are Alpine
-  and Debian/Ubuntu derivatives (anything with apk or apt-get).
+  base image, KIMI_VERSION, or .docker build context changes.  The supported
+  base images are Alpine and Debian/Ubuntu derivatives (anything with apk or
+  apt-get).
 
 Environment variables:
   USER_UID      Host user ID to use inside the container (default: current user).
@@ -94,6 +95,10 @@ load_project() {
   # and defaults to <devbox-root>/kimi-agents/<PROJECT_NAME>.  PROJECT_IMAGE is
   # optional and selects the base image Kimi Code is installed into.
   if [[ -n "${PROJECT_NAME:-}" && -n "${PROJECT_ROOT_DIR:-}" ]]; then
+    if [[ ! "$PROJECT_NAME" =~ ^[a-z0-9_-]+$ ]]; then
+      echo "Error: PROJECT_NAME '$PROJECT_NAME' must contain only lowercase letters, digits, underscores, and hyphens" >&2
+      return 1
+    fi
     PROJECT_AGENTS_DIR="${PROJECT_AGENTS_DIR:-$DEVBOX_ROOT/kimi-agents/${PROJECT_NAME}}"
     PROJECT_IMAGE="${PROJECT_IMAGE:-}"
     export PROJECT_NAME PROJECT_ROOT_DIR PROJECT_AGENTS_DIR PROJECT_IMAGE
@@ -161,24 +166,38 @@ run_container() {
     run --rm "$SERVICE_NAME" "$@"
 }
 
+# Hash the .docker build context so ensure_image rebuilds when the Dockerfile
+# or entrypoint scripts change, not only when the base image or Kimi version
+# changes.
+context_hash() {
+  (
+    cd "$DEVBOX_ROOT/.docker"
+    find . -maxdepth 1 -type f -exec sha256sum {} + | LC_ALL=C sort
+  ) | sha256sum | cut -d ' ' -f 1
+}
+
 # Build the image with plain docker build so no Compose variable
-# interpolation is required.  The base image and Kimi version are recorded as
-# labels so ensure_image can detect when a rebuild is needed.
+# interpolation is required.  The base image, Kimi version, and build-context
+# hash are recorded as labels so ensure_image can detect when a rebuild is
+# needed.
 build_image() {
+  local ctx_hash
+  ctx_hash="$(context_hash)"
   docker build \
     --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
     --build-arg "KIMI_VERSION=${KIMI_VERSION}" \
     --label "kimi-cli-devbox.base-image=${BASE_IMAGE}" \
     --label "kimi-cli-devbox.kimi-version=${KIMI_VERSION}" \
+    --label "kimi-cli-devbox.context-hash=${ctx_hash}" \
     --tag "$IMAGE_NAME" \
     --no-cache \
     "$DEVBOX_ROOT/.docker"
 }
 
 # Build the project image if it is missing or was built from a different base
-# image / Kimi version than the current configuration.
+# image, Kimi version, or build context than the current configuration.
 ensure_image() {
-  local current_base current_kimi
+  local current_base current_kimi current_ctx ctx_hash
 
   if ! current_base="$(docker image inspect --format \
       '{{index .Config.Labels "kimi-cli-devbox.base-image"}}' "$IMAGE_NAME" 2>/dev/null)"; then
@@ -188,9 +207,12 @@ ensure_image() {
 
   current_kimi="$(docker image inspect --format \
     '{{index .Config.Labels "kimi-cli-devbox.kimi-version"}}' "$IMAGE_NAME")"
+  current_ctx="$(docker image inspect --format \
+    '{{index .Config.Labels "kimi-cli-devbox.context-hash"}}' "$IMAGE_NAME")"
+  ctx_hash="$(context_hash)"
 
-  if [[ "$current_base" != "$BASE_IMAGE" || "$current_kimi" != "$KIMI_VERSION" ]]; then
-    echo "Base image or Kimi version changed; rebuilding $IMAGE_NAME ..." >&2
+  if [[ "$current_base" != "$BASE_IMAGE" || "$current_kimi" != "$KIMI_VERSION" || "$current_ctx" != "$ctx_hash" ]]; then
+    echo "Base image, Kimi version, or build context changed; rebuilding $IMAGE_NAME ..." >&2
     build_image
   fi
 }
@@ -234,9 +256,8 @@ load_project
 resolve_image
 ensure_paths
 
-# Build if the image is missing or its base image / Kimi version changed.
-# Run `./run-kimi.sh build` to force a rebuild after changing the Dockerfile
-# or context.
+# Build if the image is missing or its base image, Kimi version, or .docker
+# build context changed.  Run `./run-kimi.sh build` to force a rebuild.
 ensure_image
 
 run_container
