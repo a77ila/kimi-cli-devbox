@@ -69,7 +69,8 @@ ARG KIMI_VERSION=latest
 RUN npm install -g @moonshot-ai/kimi-code@${KIMI_VERSION}
 
 # Create the kimi user. UID/GID are matched to the host at container startup
-# via entrypoint.sh, so files created in /workspace are owned by the host user.
+# via entrypoint.sh, so files created in the mounted project are owned by the
+# host user.
 ARG USER_UID=1000
 ARG USER_GID=1000
 RUN set -eux; \
@@ -105,7 +106,8 @@ WORKDIR /workspace
 RUN chown kimi:kimi /workspace
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+COPY migrate-workspace.sh /usr/local/bin/migrate-workspace.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/migrate-workspace.sh
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["kimi"]

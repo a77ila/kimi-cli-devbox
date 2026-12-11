@@ -5,7 +5,7 @@ services:
     # projects without a custom base image, or kimi-cli-devbox-<name>:latest
     # for projects that set `image` in projects.yaml.
     image: ${KIMI_IMAGE:?KIMI_IMAGE is not set}
-    working_dir: /workspace
+    working_dir: /workspace/${PROJECT_NAME:?PROJECT_NAME is not set}
     network_mode: host
     environment:
       - USER_UID=${USER_UID:-1000}
@@ -13,11 +13,12 @@ services:
       - PROJECT_NAME=${PROJECT_NAME:?PROJECT_NAME is not set}
       - KIMI_CODE_HOME=/home/kimi/.kimi-code
     volumes:
-      # The selected project root becomes the workspace.
-      - ${PROJECT_ROOT_DIR:?PROJECT_ROOT_DIR is not set}:/workspace
+      # Mount under /workspace/<name> so Kimi displays the project name instead
+      # of the generic "workspace" directory basename.
+      - ${PROJECT_ROOT_DIR:?PROJECT_ROOT_DIR is not set}:/workspace/${PROJECT_NAME:?PROJECT_NAME is not set}
       # AI-related files live in a separate directory, mounted as the
       # project-local .kimi-code configuration.
-      - ${PROJECT_AGENTS_DIR:?PROJECT_AGENTS_DIR is not set}:/workspace/.kimi-code
+      - ${PROJECT_AGENTS_DIR:?PROJECT_AGENTS_DIR is not set}:/workspace/${PROJECT_NAME:?PROJECT_NAME is not set}/.kimi-code
       # Persist a separate kimi user home directory per selected project.
       - ../.docker_data/kimi-home/${PROJECT_NAME:?PROJECT_NAME is not set}:/home/kimi
     stdin_open: true

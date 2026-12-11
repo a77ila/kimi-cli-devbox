@@ -20,7 +20,7 @@ The target project directory is never modified by the launcher on the host.
 The only exception is the empty `.kimi-code` mountpoint directory that Docker
 creates at the project root for the agents-directory bind mount.  AI-related
 files themselves live in the agents directory, which is mounted as
-`/workspace/.kimi-code` inside the container.  Kimi runtime data (sessions,
+`/workspace/<project-name>/.kimi-code` inside the container.  Kimi runtime data (sessions,
 config, credentials) is isolated per project under
 `.docker_data/kimi-home/<project-name>`.
 
@@ -65,17 +65,21 @@ config, credentials) is isolated per project under
 
 ### 3. Container mounts
 
-- `$PROJECT_ROOT_DIR` is mounted at `/workspace`.
-- `$PROJECT_AGENTS_DIR` is mounted at `/workspace/.kimi-code`.
+- `$PROJECT_ROOT_DIR` is mounted at `/workspace/<PROJECT_NAME>` (the working
+  directory) so Kimi displays the project name.
+- `$PROJECT_AGENTS_DIR` is mounted at `/workspace/<PROJECT_NAME>/.kimi-code`.
 - The Kimi home base is mounted at `/home/kimi`; the actual Kimi data directory
-  is a per-project subdirectory selected by `PROJECT_NAME`.
+  is a per-project subdirectory selected by `PROJECT_NAME`.  On startup,
+  `.docker/entrypoint.sh` runs `.docker/migrate-workspace.sh` to move sessions
+  recorded under the legacy `/workspace` key to the new key.  This migration
+  is temporary and must be removed in `v0.6.0`.
 - Before the container starts, `run-kimi.sh` sets the terminal window/tab
   title to `kimi: <PROJECT_NAME>` via an OSC escape written to `/dev/tty`.
 
 ### 4. AI file discovery
 
 - The launcher never creates files or symlinks in the project root.  Kimi
-  discovers the agents directory via the `/workspace/.kimi-code` mount; a
+  discovers the agents directory via the `/workspace/<PROJECT_NAME>/.kimi-code` mount; a
   root-level `AGENTS.md` must live in the project repository itself.
 
 ### 5. Docker image
@@ -89,8 +93,8 @@ config, credentials) is isolated per project under
   and Debian/Ubuntu (`apt-get`) base images.
 - `./run-kimi.sh build` builds the selected project's image with plain
   `docker build`.  The default run path rebuilds automatically when the base
-  image or `KIMI_VERSION` changes (tracked via image labels), or when the
-  image is missing.
+  image, `KIMI_VERSION`, or the `.docker/` build-context hash changes (tracked
+  via image labels), or when the image is missing.
 
 ## Non-Functional Requirements
 
@@ -122,21 +126,42 @@ config, credentials) is isolated per project under
 ├── scripts/
 │   └── select-project.sh # pure-shell YAML parser and selector
 ├── AGENTS.md             # this file — project definition for the launcher
+├── CHANGELOG.md          # human-readable changelog and upgrade warnings
+├── .ai/
+│   ├── CHANGELOG.md      # agent-facing technical notes and cleanup tasks
+│   └── skills/           # canonical skills grouped by context/subject
+│       └── <category>/<skill-name>/SKILL.md
 ├── .docker/
 │   ├── Dockerfile
 │   ├── compose.yaml
-│   └── entrypoint.sh
+│   ├── entrypoint.sh
+│   └── migrate-workspace.sh # legacy /workspace session metadata migration
 └── .docker_data/
     └── kimi-home/        # per-project Kimi runtime data
 ```
 
+### AI assets and changelogs
+
+- Store skills in `.ai/skills/<category>/<skill-name>/SKILL.md`, not under
+  `.kimi-code/skills` (`.kimi-code` at the repo root is a Docker bind-mount
+  target). Point Kimi at this folder with `extra_skill_dirs = [".ai/skills"]`
+  in the project's `config.toml`.
+- `CHANGELOG.md` is written for human users: explain impact in plain language
+  and warn prominently about required upgrade steps (such as running a project
+  on 0.4.0/0.5.0 to migrate sessions before upgrading to 0.6.0).
+- `.ai/CHANGELOG.md` is written for AI agents: record implementation details,
+  changed contracts, and scheduled cleanup checklists (such as deleting the
+  legacy session migration in `v0.6.0`).
+
 ## Development Process
 
 1. Change scripts and configuration.
-2. Run `shellcheck` on `run-kimi.sh` and `scripts/select-project.sh`.
+2. Run `shellcheck` on `run-kimi.sh`, `scripts/select-project.sh`,
+   `.docker/entrypoint.sh`, and `.docker/migrate-workspace.sh`.
 3. Test the parser with sample `projects.yaml` files.
 4. Verify container builds and mounts the expected directories.
-5. Update `README.md` and this file when behaviour changes.
+5. Update `README.md`, `CHANGELOG.md`, `.ai/CHANGELOG.md`, and this file when
+   behaviour changes.
 
 ## When to Ask the User
 
